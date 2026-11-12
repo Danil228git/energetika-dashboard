@@ -934,8 +934,8 @@ function coverage(g) {
   if (g.refund) { st = ''; label = 'постфактум'; }
   else if (reserve < -100) { st = 'bad'; label = g.role === 'supplier' ? 'мы должны' : 'долг'; }
   else if (term !== null && days !== null && days + 0.05 < term) { st = 'warn'; label = 'меньше условия'; }
-  if (days !== null && Math.abs(days) < 0.05) days = 0;
   else { st = 'good'; label = 'в запасе'; }
+  if (days !== null && Math.abs(days) < 0.05) days = 0;
   return { paid: paid, consumed: consumed, reserve: reserve, avgDay: avgDay, days: days, term: term, st: st, label: label };
 }
 function renderCover() {
