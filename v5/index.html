@@ -812,10 +812,10 @@ function barCell(pct) {
 function runwayHtml(cv, mini) {
   if (!cv.current || cv.needed === null || cv.days === null) return '';
   var need = Math.max(cv.needed, 1);
-  var have = cv.needed === 0 ? (cv.days >= 0 ? 100 : 0) : Math.max(0, Math.min(cv.days, need)) / need * 100, lack = 100 - have;
+  var have = cv.needed <= 0 ? (cv.days >= cv.needed ? 100 : 0) : Math.max(0, Math.min(cv.days, need)) / need * 100, lack = 100 - have;
   var cls = cv.st === 'bad' ? ' bad' : (cv.st === 'warn' ? ' warn' : '');
   var bar = '<div class="runway' + (mini ? ' mini' : '') + '"><i class="have' + cls + '" style="width:' + have + '%"></i>' + (lack > 0 ? '<i class="lack" style="width:' + lack + '%"></i>' : '') + '</div>';
-  return mini ? bar : bar + '<div class="runway-l"><span>есть ' + fmtNum(Math.max(0, cv.days), 1) + ' дн.</span><span>нужно ≥ ' + cv.needed + ' дн.</span></div>';
+  return mini ? bar : bar + '<div class="runway-l"><span>есть ' + fmtNum(Math.max(0, cv.days), 1) + ' дн.</span><span>' + (cv.needed > 0 ? 'нужно ≥ ' + cv.needed + ' дн.' : (cv.needed < 0 ? 'постоплата, до ' + (-cv.needed) + ' дн.' : 'постфактум')) + '</span></div>';
 }
 function futureIdx(dates) { var t = DATA.meta.today; for (var i = 0; i < dates.length; i++) if (dates[i] > t) return i; return -1; }
 function termText(t, withDisc) {
@@ -1118,8 +1118,11 @@ function coverage(g, ym, dec) {
   var carry = (paidAll - consToday) - reserve;
   var days = avgDay ? reserve / avgDay : null;
   var term = g.terms && g.terms.prepayDays !== null && g.terms.prepayDays !== undefined ? g.terms.prepayDays : null;
+  // Постоплата (условие 0 и платёж позже поставки, например Мет: +2 дня): допускаем отставание на эти дни.
+  var lag = term === 0 ? Math.max(0, -((g.partners[0] && g.partners[0].typicalOffset) || 0)) : 0;
   var knownAhead = 0;
-  var needed = term;
+  var needed = term === 0 ? -lag : term;
+  if (lag) { consToday = 0; var cut = addDaysISO(today, -lag); Object.keys(byDay).forEach(function (k) { if (k <= cut) consToday += byDay[k]; }); }
   var current = pr[0] <= today && pr[1] >= today;
   var st, label;
   if (g.refund) { st = ''; label = 'постфактум'; }

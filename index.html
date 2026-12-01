@@ -1000,8 +1000,11 @@ function coverage(g, ym, dec) {
   var carry = (paidAll - consToday) - reserve;
   var days = avgDay ? reserve / avgDay : null;
   var term = g.terms && g.terms.prepayDays !== null && g.terms.prepayDays !== undefined ? g.terms.prepayDays : null;
+  // Постоплата (условие 0 и платёж позже поставки, например Мет: +2 дня): допускаем отставание на эти дни.
+  var lag = term === 0 ? Math.max(0, -((g.partners[0] && g.partners[0].typicalOffset) || 0)) : 0;
   var knownAhead = 0;
-  var needed = term;
+  var needed = term === 0 ? -lag : term;
+  if (lag) { consToday = 0; var cut = addDaysISO(today, -lag); Object.keys(byDay).forEach(function (k) { if (k <= cut) consToday += byDay[k]; }); }
   var current = pr[0] <= today && pr[1] >= today;
   var st, label;
   if (g.refund) { st = ''; label = 'постфактум'; }
