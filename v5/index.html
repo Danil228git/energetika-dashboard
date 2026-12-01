@@ -309,7 +309,7 @@ footer { color: var(--muted); font-size: 12px; padding-block: 8px 24px; }
           </div>
         </div>
         <div class="card resp" style="margin-top:14px">
-          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">план, факт и разница по датам платежа</span></div>
+          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">по блокам декад, как в таблице: аванс — в той декаде, за которую заплачен</span></div>
           <div class="tbl-wrap"><table id="tblDecades"></table></div><div class="tcards" id="tcDecades"></div>
         </div>
       </div>
@@ -554,9 +554,16 @@ function decadeOf(iso) { var d = +iso.slice(8, 10); return d <= 10 ? 1 : (d <= 2
 function decadeRange(ym, dec) { if (dec === 1) return [ym + '-01', ym + '-10']; if (dec === 2) return [ym + '-11', ym + '-20']; return [ym + '-21', monthEnd(ym + '-01')]; }
 function decadeKey(iso) { return iso.slice(0, 7) + '-' + decadeOf(iso); }
 function decadeLabel(key) { var ym = key.slice(0, 7), d = key.slice(8); return d + '-я ' + MONTHS_SHORT[+ym.slice(5, 7) - 1]; }
-/* Аванс декады в таблице датирован за несколько дней до её начала — относим его к оплачиваемой декаде. */
+/* Декада строки — как в таблице: блок, под которым стоит «Итого N-я декада» (поле blk из выгрузки).
+ * Если блока нет, аванс относим к ближайшей декаде, начинающейся не раньше даты платежа, остальные строки — по дате поставки. */
+function nextDecadeStart(iso) {
+  var dd = +iso.slice(8, 10), ym = iso.slice(0, 7);
+  if (dd <= 1) return ym + '-01'; if (dd <= 11) return ym + '-11'; if (dd <= 21) return ym + '-21';
+  var y = +ym.slice(0, 4), m = +ym.slice(5, 7); return toISO(Date.UTC(y, m, 1));
+}
 function rowMonthDecade(d) {
-  var key = d.kind === 1 ? addDaysISO(d.deliv, Math.max(1, d._p.terms.prepayDays || 3)) : d.deliv;
+  if (d.blk) { var ymB = d.blk.slice(0, 7), decB = +d.blk.slice(8); return { ym: ymB, dec: decB, key: decadeRange(ymB, decB)[0] }; }
+  var key = d.kind === 1 ? nextDecadeStart(d.pay) : d.deliv;
   return { ym: key.slice(0, 7), dec: decadeOf(key), key: key };
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]; }); }
@@ -747,6 +754,19 @@ function agg(rows, from, to) {
   r.paidPct = r.planToDate > 0 ? r.factpay / r.planToDate * 100 : null;
   return r;
 }
+/* Платежи за декаду или месяц по блокам таблицы: план, план к сегодняшнему дню, факт, возвраты. */
+function aggPay(rows, ym, dec) {
+  var r = { plan: 0, planToDate: 0, factpay: 0, refund: 0 }, today = DATA.meta.today;
+  rows.forEach(function (d) {
+    var md = rowMonthDecade(d);
+    if (md.ym !== ym || (dec && md.dec !== dec)) return;
+    r.plan += d.plan || 0;
+    if (d.pay <= today) r.planToDate += d.plan || 0;
+    if (d._p.refund) r.refund += d.factpay || 0; else r.factpay += d.factpay || 0;
+  });
+  r.paidPct = r.planToDate > 0 ? r.factpay / r.planToDate * 100 : null;
+  return r;
+}
 function dailyMap(rows, key, dateKey, onlyDays) {
   var m = {}, seen = {};
   rows.forEach(function (d) {
@@ -885,7 +905,8 @@ function plural(n, one, few, many) { var a = Math.abs(n) % 100, b = a % 10; if (
 function renderPayAll(r) {
   var c = colors(), today = DATA.meta.today;
   var bRows = rowsOf(buyersG()), sRows = rowsOf(suppliersG());
-  var ab = agg(bRows, r[0], r[1]), as = agg(sRows, r[0], r[1]);
+  var ymA = state.month || today.slice(0, 7), decA = state.decade === 'all' ? null : +state.decade;
+  var ab = aggPay(bRows, ymA, decA), as = aggPay(sRows, ymA, decA);
   var h = kpi('Покупатели: план', fmtCompact(ab.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(ab.planToDate) + ' ₴');
   h += kpi('Покупатели: оплачено', fmtCompact(ab.factpay), '₴', ab.paidPct !== null ? fmtPct(ab.paidPct) + ' от плана до сегодня' + (ab.refund ? ' · возвраты ' + fmtCompact(ab.refund) : '') : 'платежей не было', ab.paidPct !== null ? (ab.paidPct >= 100 ? 'up' : (ab.paidPct < 80 ? 'down' : 'warn')) : '');
   var dbB = ab.factpay - ab.planToDate;
@@ -920,10 +941,10 @@ function renderPayAll(r) {
   ];
   var rows = [];
   [1, 2, 3].forEach(function (k) {
-    var dr = decadeRange(ym, k), a1 = agg(bRows, dr[0], dr[1]), a2 = agg(sRows, dr[0], dr[1]);
+    var dr = decadeRange(ym, k), a1 = aggPay(bRows, ym, k), a2 = aggPay(sRows, ym, k);
     rows.push({ name: k + '-я декада · ' + dShort(dr[0]) + '—' + dShort(dr[1]) + (dr[0] <= today && dr[1] > today ? ' <span class="pill">идёт</span>' : ''), bp: a1.plan, bf: a1.factpay, bd: a1.factpay - a1.planToDate, bpct: a1.paidPct, sp: a2.plan, sf: a2.factpay, sd: a2.factpay - a2.planToDate, spct: a2.paidPct, _cls: state.decade === String(k) ? 'hl' : '' });
   });
-  var mr = [ym + '-01', monthEnd(ym + '-01')], m1 = agg(bRows, mr[0], mr[1]), m2 = agg(sRows, mr[0], mr[1]);
+  var m1 = aggPay(bRows, ym, null), m2 = aggPay(sRows, ym, null);
   rows.push({ _kind: 'total', name: 'Итого ' + monthLabel(ym), bp: m1.plan, bf: m1.factpay, bd: m1.factpay - m1.planToDate, bpct: m1.paidPct, sp: m2.plan, sf: m2.factpay, sd: m2.factpay - m2.planToDate, spct: m2.paidPct });
   renderTableCards('tblDecades', 'tcDecades', cols, rows);
 }
@@ -986,7 +1007,8 @@ function renderPayOne(g) {
   document.getElementById('pPayTitle').textContent = g.name + ': платежи по дням, ' + monthLabel(ym);
 
   var dates = dateList(mr[0], mr[1]);
-  var mp = dailyMap(rows, 'plan', 'deliv'), mf = dailyMap(rows, 'factpay', 'deliv');
+  var rowsC = rows.map(function (d) { return d.kind === 1 ? Object.assign({}, d, { deliv: rowMonthDecade(d).key }) : d; });
+  var mp = dailyMap(rowsC, 'plan', 'deliv'), mf = dailyMap(rowsC, 'factpay', 'deliv');
   if (!rows.length) { ['chPPay', 'chPDecades', 'chPDiff'].forEach(function (id) { emptyChart(id, 'Нет строк за ' + monthLabel(ym)); }); }
   else {
     var plan = dates.map(function (d) { return mp[d] !== undefined ? mp[d] : null; });
