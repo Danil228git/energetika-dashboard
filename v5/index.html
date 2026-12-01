@@ -969,13 +969,18 @@ function renderPayOne(g) {
     return t;
   }
   var tM = tot(rows), tD = { 1: tot(decs[1]), 2: tot(decs[2]), 3: tot(decs[3]) };
-  var diff = tM.fact - tM.planDue, pct = tM.planDue > 0 ? tM.fact / tM.planDue * 100 : null;
+  var diff = tM.fact - tM.planDue;
+  /* Плитки считаются за выбранный период: вся таблица — за месяц, а при выбранной декаде — только за неё. */
+  var selDec = state.decade === 'all' ? null : +state.decade;
+  var tP = selDec ? tD[selDec] : tM;
+  var diffP = tP.fact - tP.planDue, pctP = tP.planDue > 0 ? tP.fact / tP.planDue * 100 : null;
+  var perName = selDec ? selDec + '-ю декаду, ' + monthLabel(ym) : monthLabel(ym);
   var isSup = g.role === 'supplier';
-  var h = kpi('План платежей за ' + monthLabel(ym), fmtCompact(tM.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(tM.planDue) + ' ₴');
-  h += kpi(g.refund ? 'Возвраты' : 'Оплачено', fmtCompact(tM.fact), '₴', pct !== null ? fmtPct(pct) + ' от плана до сегодня' : 'платежей ещё не было', pct !== null ? (pct >= 100 ? 'up' : (pct < 80 ? 'down' : 'warn')) : '');
-  h += kpi(diff < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diff)), '₴', 'факт − план к сегодняшнему дню', diff < -1 ? 'down' : (diff > 1 ? 'up' : ''));
-  h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tM.cons), '₴', fmtNum(tM.mwh, 0) + ' МВт·ч');
-  h += kpi('Доходность', g.hasProfit && tM.profit !== null ? fmtCompact(tM.profit) : '—', g.hasProfit ? '₴' : '', g.hasProfit ? 'за месяц по дням поставки' : 'колонки нет на листе');
+  var h = kpi('План платежей за ' + perName, fmtCompact(tP.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(tP.planDue) + ' ₴');
+  h += kpi(g.refund ? 'Возвраты' : 'Оплачено', fmtCompact(tP.fact), '₴', pctP !== null ? fmtPct(pctP) + ' от плана до сегодня' : 'платежей ещё не было', pctP !== null ? (pctP >= 100 ? 'up' : (pctP < 80 ? 'down' : 'warn')) : '');
+  h += kpi(diffP < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diffP)), '₴', 'факт − план к сегодняшнему дню' + (selDec ? ', ' + selDec + '-я декада' : ''), diffP < -1 ? 'down' : (diffP > 1 ? 'up' : ''));
+  h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tP.cons), '₴', fmtNum(tP.mwh, 0) + ' МВт·ч' + (selDec ? ' за декаду' : ' за месяц'));
+  h += kpi('Доходность', g.hasProfit && tP.profit !== null ? fmtCompact(tP.profit) : '—', g.hasProfit ? '₴' : '', g.hasProfit ? (selDec ? 'за декаду' : 'за месяц') + ' по дням поставки' : 'колонки нет на листе');
   h += kpi('Условия', termText(g.terms, false) || '—', '', termText({ disc: g.terms.disc, fix: g.terms.fix }, true) + (g.partners.length > 1 ? ' · блоков: ' + g.partners.length : ''));
   document.getElementById('payKpis').innerHTML = h;
   document.getElementById('pPayTitle').textContent = g.name + ': платежи по дням, ' + monthLabel(ym);
