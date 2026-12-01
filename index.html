@@ -685,14 +685,18 @@ function monthsAvailable() {
 }
 /* Сводные цифры по строкам за период. Потребление/МВт·ч/доходность — по дате поставки, платежи — по дате платежа. */
 function agg(rows, from, to) {
-  var r = { mwh: 0, fact: 0, profit: 0, plan: 0, planToDate: 0, factpay: 0, refund: 0, factDays: 0, hasProfit: false };
+  var r = { mwh: 0, fact: 0, factFuture: 0, profit: 0, plan: 0, planToDate: 0, factpay: 0, refund: 0, factDays: 0, hasProfit: false };
   var today = DATA.meta.today, seen = {};
   rows.forEach(function (d) {
+    // Потребление, МВт·ч и доходность — только по сегодняшний день: у фикс-цены лист расписан на декаду вперёд.
     if (d.kind === 0 && inRange(d.deliv, from, to)) {
-      var sk = d._p.id + d.deliv;
-      if (d.fact !== null && !seen[sk]) { r.mwh += d.mwh || 0; seen[sk] = true; }
-      if (d.fact !== null) { r.fact += d.fact; r.factDays++; }
-      if (d.profit !== null) { r.profit += d.profit; r.hasProfit = true; }
+      if (d.deliv > today) { if (d.fact) r.factFuture += d.fact; }
+      else {
+        var sk = d._p.id + d.deliv;
+        if (d.fact !== null && !seen[sk]) { r.mwh += d.mwh || 0; seen[sk] = true; }
+        if (d.fact !== null) { r.fact += d.fact; r.factDays++; }
+        if (d.profit !== null) { r.profit += d.profit; r.hasProfit = true; }
+      }
     }
     if (inRange(d.pay, from, to)) {
       r.plan += d.plan || 0;
@@ -882,7 +886,7 @@ function renderPayOne(g) {
     var t = { plan: 0, fact: 0, planDue: 0, mwh: 0, cons: 0, profit: null, sumVat: 0 }, seen = {};
     arr.forEach(function (d) {
       t.plan += d.plan || 0; t.fact += d.factpay || 0; if (d.pay <= today) t.planDue += d.plan || 0; t.sumVat += d.sum || 0;
-      if (d.kind === 0) { if (d.fact !== null) { t.cons += d.fact; var sk = d._p.id + d.deliv; if (!seen[sk]) { t.mwh += d.mwh || 0; seen[sk] = true; } } if (d.profit !== null) t.profit = (t.profit || 0) + d.profit; }
+      if (d.kind === 0 && d.deliv <= today) { if (d.fact !== null) { t.cons += d.fact; var sk = d._p.id + d.deliv; if (!seen[sk]) { t.mwh += d.mwh || 0; seen[sk] = true; } } if (d.profit !== null) t.profit = (t.profit || 0) + d.profit; }
     });
     return t;
   }
@@ -897,7 +901,7 @@ function renderPayOne(g) {
   var h = kpi('План платежей за ' + perName, fmtCompact(tP.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(tP.planDue) + ' ₴');
   h += kpi('Оплачено', fmtCompact(tP.fact), '₴', (pctP !== null ? fmtPct(pctP) + ' от плана до сегодня' : 'платежей ещё не было') + (g.refund ? ' · постфактум: факт = план' : ''), pctP !== null ? (pctP >= 100 ? 'up' : (pctP < 80 ? 'down' : 'warn')) : '');
   h += kpi(diffP < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diffP)), '₴', 'факт − план к сегодняшнему дню' + (selDec ? ', ' + selDec + '-я декада' : ''), diffP < -1 ? 'down' : (diffP > 1 ? 'up' : ''));
-  h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tP.cons), '₴', fmtNum(tP.mwh, 0) + ' МВт·ч' + (selDec ? ' за декаду' : ' за месяц'));
+  h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tP.cons), '₴', fmtNum(tP.mwh, 0) + ' МВт·ч' + (selDec ? ' за декаду' : ' за месяц') + ' · по ' + dShort(today));
   h += kpi('Доходность', g.hasProfit && tP.profit !== null ? fmtCompact(tP.profit) : '—', g.hasProfit ? '₴' : '', g.hasProfit ? (selDec ? 'за декаду' : 'за месяц') + ' по дням поставки' : 'колонки нет на листе');
   h += kpi('Условия', termText(g.terms, false) || '—', '', termText({ disc: g.terms.disc, fix: g.terms.fix }, true) + (g.partners.length > 1 ? ' · блоков: ' + g.partners.length : ''));
   document.getElementById('payKpis').innerHTML = h;
@@ -973,16 +977,20 @@ function coverage(g, ym, dec) {
     }
   });
   var pr = dec ? decadeRange(ym, dec) : [ym + '-01', monthEnd(ym + '-01')];
-  var paid = aggPay(g.rows, ym, dec).factpay, consumed = 0;
-  Object.keys(byDay).forEach(function (k) { if (inRange(k, pr[0], pr[1])) consumed += byDay[k]; });
-  var last7 = Object.keys(byDay).sort().filter(function (k) { return k <= pr[1]; }).slice(-7).map(function (k) { return byDay[k]; });
+  var paid = aggPay(g.rows, ym, dec).factpay, consumed = 0, consFuture = 0;
+  // Потреблено — только по сегодняшний день; расписанные вперёд дни (фикс-цена) показываем отдельно.
+  Object.keys(byDay).forEach(function (k) { if (!inRange(k, pr[0], pr[1])) return; if (k <= today) consumed += byDay[k]; else consFuture += byDay[k]; });
+  // Среднесуточное: по известным дням выбранного периода (до 7 последних); если в периоде дней ещё нет — 7 дней до него.
+  var known = Object.keys(byDay).sort().filter(function (k) { return k <= today && k <= pr[1]; });
+  var inPer = known.filter(function (k) { return k >= pr[0]; });
+  var last7 = (inPer.length ? inPer : known).slice(-7).map(function (k) { return byDay[k]; });
   var avgDay = mean(last7);
   var reserve = paid - consumed;
-  var carry = (paidAll - consAll) - reserve;
+  var carry = (paidAll - consToday) - reserve;
   var days = avgDay ? reserve / avgDay : null;
   var term = g.terms && g.terms.prepayDays !== null && g.terms.prepayDays !== undefined ? g.terms.prepayDays : null;
-  var knownAhead = lastKnown && lastKnown > today ? daysBetween(today, lastKnown) - 1 : 0;
-  var needed = term !== null ? Math.max(0, term - knownAhead) : null;
+  var knownAhead = 0;
+  var needed = term;
   var current = pr[0] <= today && pr[1] >= today;
   var st, label;
   if (g.refund) { st = ''; label = 'постфактум'; }
@@ -991,7 +999,7 @@ function coverage(g, ym, dec) {
   else if (needed !== null && days !== null && days + 0.05 < needed) { st = 'warn'; label = 'меньше условия'; }
   else { st = 'good'; label = 'в запасе'; }
   if (days !== null && Math.abs(days) < 0.05) days = 0;
-  return { paid: paid, consumed: consumed, reserve: reserve, carry: carry, avgDay: avgDay, days: days, term: term, needed: needed,
+  return { paid: paid, consumed: consumed, consFuture: consFuture, reserve: reserve, carry: carry, avgDay: avgDay, days: days, term: term, needed: needed,
            knownAhead: knownAhead, lastKnown: lastKnown, current: current, st: st, label: label, paidAll: paidAll, consToday: consToday };
 }
 function termStr(t) { return t === null || t === undefined ? '' : (t === 0 ? 'постфактум' : 'D-' + t); }
@@ -1013,14 +1021,14 @@ function renderCover() {
     h += kpi('Поставщикам оплатили', fmtCompact(as.factpay), '₴', (as.factpay - as.fact >= 0 ? 'впереди закупки на ' : 'отстаём от закупки на ') + fmtCompact(Math.abs(as.factpay - as.fact)) + ' ₴', as.factpay - as.fact >= 0 ? 'up' : 'down');
   } else {
     var g0 = sel[0], cv = coverage(g0, ymC, decC);
-    h += kpi(g0.role === 'supplier' ? 'Куплено за период' : 'Потреблено за период', fmtCompact(a.fact), '₴', fmtNum(a.mwh, 0) + ' МВт·ч' + (cv.lastKnown && cv.lastKnown > today ? ' · известно по ' + dShort(cv.lastKnown) : ''));
+    h += kpi(g0.role === 'supplier' ? 'Куплено за период' : 'Потреблено за период', fmtCompact(a.fact), '₴', fmtNum(a.mwh, 0) + ' МВт·ч · по ' + dShort(today) + (a.factFuture ? ' · на период расписано ' + fmtCompact(a.fact + a.factFuture) + ' ₴' : ''));
     h += kpi('Оплачено за период', fmtCompact(a.factpay), '₴', 'по блоку декады, как в таблице: аванс входит в свою декаду');
-    h += kpi(cv.reserve >= 0 ? 'Запас за период' : (g0.role === 'supplier' ? 'Мы должны' : 'Долг'), fmtCompact(Math.abs(cv.reserve)), '₴', 'оплачено ' + fmtCompact(cv.paid) + ' − потреблено ' + fmtCompact(cv.consumed) + (Math.abs(cv.carry) > 1000 ? ' · с прошлых периодов ' + (cv.carry > 0 ? '+' : '−') + fmtCompact(Math.abs(cv.carry)) : ''), cv.reserve >= 0 ? 'up' : 'down');
-    h += kpi('Запас в днях', cv.days === null ? '—' : fmtNum(cv.days, 1), cv.days === null ? '' : 'дн.', (cv.avgDay ? fmtCompact(cv.reserve) + ' ÷ ' + fmtCompact(cv.avgDay) + ' в день (среднее за 7 дней поставки)' : '') + (cv.term !== null ? ' · условие ' + termStr(cv.term) + (cv.current && cv.needed !== null ? ': сверх известного потребления нужно ещё ≥ ' + cv.needed + ' дн.' : '') : ''), cv.st === 'good' ? 'up' : (cv.st === 'bad' ? 'down' : 'warn'));
+    h += kpi(cv.reserve >= 0 ? 'Запас на сегодня' : (g0.role === 'supplier' ? 'Мы должны' : 'Долг'), fmtCompact(Math.abs(cv.reserve)), '₴', 'оплачено ' + fmtCompact(cv.paid) + ' − потреблено по ' + dShort(today) + ' ' + fmtCompact(cv.consumed) + (Math.abs(cv.carry) > 1000 ? ' · с прошлых периодов ' + (cv.carry > 0 ? '+' : '−') + fmtCompact(Math.abs(cv.carry)) : ''), cv.reserve >= 0 ? 'up' : 'down');
+    h += kpi('Запас в днях', cv.days === null ? '—' : fmtNum(cv.days, 1), cv.days === null ? '' : 'дн.', (cv.avgDay ? fmtCompact(cv.reserve) + ' ÷ ' + fmtCompact(cv.avgDay) + ' в день (среднее по известным дням периода, до 7)' : '') + (cv.term !== null ? ' · условие ' + termStr(cv.term) + (cv.current && cv.term > 0 ? ': оплачено вперёд должно быть ≥ ' + cv.term + ' дн.' : '') : ''), cv.st === 'good' ? 'up' : (cv.st === 'bad' ? 'down' : 'warn'));
     h += kpi('Условия', termText(g0.terms, false) || '—', '', termText({ disc: g0.terms.disc, fix: g0.terms.fix }, true) + (g0.terms.comment ? ' · ' + esc(g0.terms.comment) : ''));
   }
   document.getElementById('coverKpis').innerHTML = h;
-  document.getElementById('coverHint').textContent = periodLabel(r) + ' · оплачено — по блокам декад, как в таблице · запас = оплачено − потреблено за период · дней = запас ÷ среднесуточное потребление';
+  document.getElementById('coverHint').textContent = periodLabel(r) + ' · потреблено — по сегодняшний день · оплачено — по блокам декад, как в таблице · запас = оплачено − потреблено · дней = запас ÷ среднесуточное потребление';
 
   var cols = [
     { key: 'name', label: 'Контрагент', left: true, fmt: function (v, r2) { return r2._name; } },
@@ -1070,7 +1078,7 @@ function renderCover() {
 /* ============================================================
  * ДОХОДНОСТЬ
  * ============================================================ */
-function profitOf(rows, from, to) { var s = null; rows.forEach(function (d) { if (d.kind === 0 && d.profit !== null && inRange(d.deliv, from, to)) s = (s || 0) + d.profit; }); return s; }
+function profitOf(rows, from, to) { var today = DATA.meta.today, s = null; rows.forEach(function (d) { if (d.kind === 0 && d.profit !== null && inRange(d.deliv, from, to) && d.deliv <= today) s = (s || 0) + d.profit; }); return s; }
 function renderProfit() {
   var r = periodRange(), c = colors(), today = DATA.meta.today;
   var ym = state.month || today.slice(0, 7), mr = [ym + '-01', monthEnd(ym + '-01')];
@@ -1110,7 +1118,7 @@ function renderProfit() {
   renderTableCards('tblProfit', 'tcProfit', cols, rows);
 
   var byKey = {};
-  allRows.forEach(function (d) { if (d.kind !== 0 || d.profit === null) return; var k = state.pm === 'dec' ? decadeKey(d.deliv) : d.deliv.slice(0, 7); byKey[k] = (byKey[k] || 0) + d.profit; });
+  allRows.forEach(function (d) { if (d.kind !== 0 || d.profit === null || d.deliv > today) return; var k = state.pm === 'dec' ? decadeKey(d.deliv) : d.deliv.slice(0, 7); byKey[k] = (byKey[k] || 0) + d.profit; });
   var keys = Object.keys(byKey).sort();
   if (state.pm === 'dec') keys = keys.slice(-12);
   if (!keys.length) emptyChart('chProfitHist');
