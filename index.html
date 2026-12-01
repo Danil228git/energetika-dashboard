@@ -263,7 +263,7 @@ footer { color: var(--muted); font-size: 12px; padding-block: 8px 24px; }
       <div id="payAll">
         <div class="grid2">
           <div class="card">
-            <div class="card-h"><h2>Поступления от покупателей по дням</h2><span class="hint">план и факт по дате платежа</span></div>
+            <div class="card-h"><h2>Поступления от покупателей по дням</h2><span class="hint">план и факт по дате платежа · без постфактум-расчётов</span></div>
             <div class="chart"><canvas id="chPayIn"></canvas></div>
           </div>
           <div class="card">
@@ -272,7 +272,7 @@ footer { color: var(--muted); font-size: 12px; padding-block: 8px 24px; }
           </div>
         </div>
         <div class="card resp" style="margin-top:14px">
-          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">по блокам декад, как в таблице: аванс — в той декаде, за которую заплачен</span></div>
+          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">по блокам декад, как в таблице: аванс — в той декаде, за которую заплачен · постфактум-расчёты (Оператор Рынка) не входят</span></div>
           <div class="tbl-wrap"><table id="tblDecades"></table></div><div class="tcards" id="tcDecades"></div>
         </div>
       </div>
@@ -701,13 +701,15 @@ function agg(rows, from, to) {
 }
 /* Платежи за декаду или месяц по блокам таблицы: план, план к сегодняшнему дню, факт, возвраты. */
 function aggPay(rows, ym, dec) {
-  var r = { plan: 0, planToDate: 0, factpay: 0, refund: 0 }, today = DATA.meta.today;
+  var r = { plan: 0, planToDate: 0, factpay: 0, refund: 0, refundPlan: 0 }, today = DATA.meta.today;
   rows.forEach(function (d) {
     var md = rowMonthDecade(d);
     if (md.ym !== ym || (dec && md.dec !== dec)) return;
+    // Постфактум-расчёты (Оператор Рынка): план и возвраты считаем отдельно, в долг не включаем.
+    if (d._p.refund) { r.refundPlan += d.plan || 0; r.refund += d.factpay || 0; return; }
     r.plan += d.plan || 0;
     if (d.pay <= today) r.planToDate += d.plan || 0;
-    if (d._p.refund) r.refund += d.factpay || 0; else r.factpay += d.factpay || 0;
+    r.factpay += d.factpay || 0;
   });
   r.paidPct = r.planToDate > 0 ? r.factpay / r.planToDate * 100 : null;
   return r;
@@ -797,7 +799,7 @@ function renderToday() {
     var t = { cons: 0, mwh: 0, plan: 0, fact: 0, debt: 0, debtM: 0 };
     items.forEach(function (x) {
       var f = x.f, g = x.g;
-      t.cons += f.consToday || 0; t.mwh += f.mwhToday; t.plan += f.planToday; t.fact += f.factToday; if (!g.refund) { t.debt += f.debt; t.debtM += f.debtM; }
+      t.cons += f.consToday || 0; t.mwh += f.mwhToday; t.plan += f.planToday; t.fact += f.factToday; if (!g.refund) { t.debt += f.debt; t.debtM += f.debtM; t.planNR = (t.planNR || 0) + f.planToday; }
       rows.push({ name: g.name, _name: '<span class="sw" style="background:' + groupColor(g) + '"></span>' + esc(g.name), cons: f.consToday, mwh: f.mwhToday, plan: f.planToday, fact: f.factToday, debt: f.debt, debtM: f.debtM, _refund: g.refund, _st_html: '<span class="st ' + f.st + '">' + f.label + '</span>' });
     });
     rows.push({ _kind: 'total', name: totalLabel, _name: totalLabel, cons: t.cons, mwh: t.mwh, plan: t.plan, fact: t.fact, debt: t.debt, debtM: t.debtM });
@@ -815,7 +817,7 @@ function renderPayAll(r) {
   var bRows = rowsOf(buyersG()), sRows = rowsOf(suppliersG());
   var ymA = state.month || today.slice(0, 7), decA = state.decade === 'all' ? null : +state.decade;
   var ab = aggPay(bRows, ymA, decA), as = aggPay(sRows, ymA, decA);
-  var h = kpi('Покупатели: план', fmtCompact(ab.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(ab.planToDate) + ' ₴');
+  var h = kpi('Покупатели: план', fmtCompact(ab.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(ab.planToDate) + ' ₴' + (ab.refundPlan ? ' · постфактум не входит: начислено ' + fmtCompact(ab.refundPlan) + ' ₴' : ''));
   h += kpi('Покупатели: оплачено', fmtCompact(ab.factpay), '₴', ab.paidPct !== null ? fmtPct(ab.paidPct) + ' от плана до сегодня' + (ab.refund ? ' · возвраты ' + fmtCompact(ab.refund) : '') : 'платежей не было', ab.paidPct !== null ? (ab.paidPct >= 100 ? 'up' : (ab.paidPct < 80 ? 'down' : 'warn')) : '');
   var dbB = ab.factpay - ab.planToDate;
   h += kpi(dbB < -1 ? 'Покупатели: долг' : 'Покупатели: переплата', fmtCompact(Math.abs(dbB)), '₴', 'факт − план к сегодняшнему дню', dbB < -1 ? 'down' : (dbB > 1 ? 'up' : ''));
@@ -827,7 +829,8 @@ function renderPayAll(r) {
 
   var dates = dateList(r[0], r[1]);
   function payChart(id, rows, color) {
-    var mp = dailyMap(rows, 'plan', 'pay'), mf = dailyMap(rows.filter(function (d) { return !d._p.refund; }), 'factpay', 'pay');
+    var nr = rows.filter(function (d) { return !d._p.refund; });
+    var mp = dailyMap(nr, 'plan', 'pay'), mf = dailyMap(nr, 'factpay', 'pay');
     var plan = dates.map(function (d) { return mp[d] !== undefined ? mp[d] : (d <= today ? 0 : null); });
     var fact = dates.map(function (d) { return d > today ? null : (mf[d] || 0); });
     if (plan.every(function (v) { return !v; }) && fact.every(function (v) { return !v; })) { emptyChart(id); return; }
