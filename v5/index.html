@@ -134,6 +134,9 @@ section[role="tabpanel"] { display: grid; gap: 14px; }
 .notice { background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; color: var(--ink-2); font-size: 13px; }
 
 .tbl-wrap { overflow-x: auto; }
+/* Шапка таблицы при прокрутке страницы: фиксированная копия thead под панелью фильтров. */
+.thead-clone { position: fixed; z-index: 6; border-collapse: collapse; table-layout: fixed; pointer-events: none; margin: 0; }
+.thead-clone th { background: var(--card); box-shadow: 0 1px 0 var(--axis); position: static; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { padding: 7px 8px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
 th { color: var(--muted); font-weight: 600; font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; user-select: none; position: sticky; top: 0; background: var(--card); }
@@ -1506,7 +1509,34 @@ function renderAll() {
   else if (state.tab === 'profit') renderProfit();
   else if (state.tab === 'saldo') renderSaldo();
   else renderRdn();
+  setupStickyHeads(); updateStickyHeads();
 }
+/* Шапки таблиц остаются видимыми при прокрутке страницы: над уехавшей шапкой показывается её фиксированная копия. */
+var stickyHeads = [];
+function setupStickyHeads() {
+  document.querySelectorAll('.tbl-wrap > table').forEach(function (t) { if (!t._sticky) { t._sticky = true; stickyHeads.push(t); } });
+}
+function updateStickyHeads() {
+  var bar = document.querySelector('.filters:not([hidden])');
+  var top = bar ? bar.getBoundingClientRect().bottom : 0;
+  stickyHeads.forEach(function (t) {
+    var thead = t.tHead, c = t._clone;
+    if (!thead || !t.offsetParent) { if (c) c.hidden = true; return; }
+    var r = t.getBoundingClientRect(), hr = thead.getBoundingClientRect();
+    if (!(hr.top < top && r.bottom > top + hr.height + 20)) { if (c) c.hidden = true; return; }
+    if (!c) { c = document.createElement('table'); c.className = 'thead-clone'; c.setAttribute('aria-hidden', 'true'); t._clone = c; document.body.appendChild(c); }
+    if (c._sig !== thead.innerHTML) { c.innerHTML = '<thead>' + thead.innerHTML + '</thead>'; c._sig = thead.innerHTML; }
+    var src = thead.querySelectorAll('th'), dst = c.querySelectorAll('th');
+    src.forEach(function (th, i) { if (dst[i]) { var w = th.getBoundingClientRect().width + 'px'; dst[i].style.width = w; dst[i].style.minWidth = w; dst[i].style.maxWidth = w; } });
+    c.style.width = r.width + 'px'; c.style.left = r.left + 'px'; c.style.top = top + 'px';
+    var wr = t.parentElement.getBoundingClientRect();
+    c.style.clipPath = 'inset(0 ' + Math.max(0, r.right - wr.right) + 'px 0 ' + Math.max(0, wr.left - r.left) + 'px)';
+    c.hidden = false;
+  });
+}
+window.addEventListener('scroll', updateStickyHeads, { passive: true });
+window.addEventListener('resize', updateStickyHeads);
+document.addEventListener('scroll', updateStickyHeads, true);
 function save() { try { localStorage.setItem('dash.state.v5', JSON.stringify({ decade: state.decade, partner: state.partner, month: state.month, pm: state.pm, sm: state.sm, rp: state.rp, rdnFrom: state.rdnFrom, rdnTo: state.rdnTo })); } catch (e) {} }
 function restore() {
   try {
