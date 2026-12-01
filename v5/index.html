@@ -1088,7 +1088,10 @@ function renderCover() {
   var sel = selectedGroups();
   var bl = sel.filter(function (g) { return g.role === 'buyer'; }), sl = sel.filter(function (g) { return g.role === 'supplier'; });
   var rowsAll = rowsOf(sel);
+  var ymC = state.month || today.slice(0, 7), decC = state.decade === 'all' ? null : +state.decade;
   var a = agg(rowsAll, r[0], r[1]), ab = agg(rowsOf(bl), r[0], r[1]), as = agg(rowsOf(sl), r[0], r[1]);
+  // «Оплачено за период» — по блокам декад таблицы (аванс входит в свою декаду), как на вкладке «Платежи».
+  a.factpay = aggPay(rowsAll, ymC, decC).factpay; ab.factpay = aggPay(rowsOf(bl), ymC, decC).factpay; as.factpay = aggPay(rowsOf(sl), ymC, decC).factpay;
   var h = '';
   if (state.partner === 'all') {
     h += kpi('Покупатели потребили', fmtCompact(ab.fact), '₴', fmtNum(ab.mwh, 0) + ' МВт·ч за период');
@@ -1098,13 +1101,13 @@ function renderCover() {
   } else {
     var g0 = sel[0], cv = coverage(g0);
     h += kpi(g0.role === 'supplier' ? 'Куплено за период' : 'Потреблено за период', fmtCompact(a.fact), '₴', fmtNum(a.mwh, 0) + ' МВт·ч');
-    h += kpi('Оплачено за период', fmtCompact(a.factpay), '₴', 'по дате платежа');
-    h += kpi(cv.reserve >= 0 ? 'Запас на сегодня' : (g0.role === 'supplier' ? 'Мы должны' : 'Долг'), fmtCompact(Math.abs(cv.reserve)), '₴', 'оплачено − потреблено с начала учёта', cv.reserve >= 0 ? 'up' : 'down');
-    h += kpi('Запас в днях', cv.days === null ? '—' : fmtNum(cv.days, 1), cv.days === null ? '' : 'дн.', (cv.label ? '<span class="st ' + cv.st + '">' + cv.label + '</span> ' : '') + (cv.term !== null ? 'условие ' + (cv.term === 0 ? 'постфактум' : 'D-' + cv.term) + (cv.avgDay ? ' · среднесуточно ' + fmtCompact(cv.avgDay) + ' ₴' : '') : ''), '', runwayHtml(cv, false));
+    h += kpi('Оплачено за период', fmtCompact(a.factpay), '₴', 'по блоку декады, как в таблице: аванс входит в свою декаду');
+    h += kpi(cv.reserve >= 0 ? 'Запас на сегодня' : (g0.role === 'supplier' ? 'Мы должны' : 'Долг'), fmtCompact(Math.abs(cv.reserve)), '₴', 'оплачено всего ' + fmtCompact(cv.paid) + ' − потреблено по ' + dShort(today) + ' ' + fmtCompact(cv.consumed), cv.reserve >= 0 ? 'up' : 'down');
+    h += kpi('Запас в днях', cv.days === null ? '—' : fmtNum(cv.days, 1), cv.days === null ? '' : 'дн.', (cv.label ? '<span class="st ' + cv.st + '">' + cv.label + '</span> ' : '') + (cv.term !== null ? 'условие ' + (cv.term === 0 ? 'постфактум' : 'D-' + cv.term) : '') + (cv.avgDay ? ' · запас ' + fmtCompact(cv.reserve) + ' ÷ ' + fmtCompact(cv.avgDay) + ' в день (среднее за 7 последних дней поставки)' : ''), '', runwayHtml(cv, false));
     h += kpi('Условия', termText(g0.terms, false) || '—', '', termText({ disc: g0.terms.disc, fix: g0.terms.fix }, true) + (g0.terms.comment ? ' · ' + esc(g0.terms.comment) : ''));
   }
   document.getElementById('coverKpis').innerHTML = h;
-  document.getElementById('coverHint').textContent = periodLabel(r) + ' · запас — с начала учёта по сегодня';
+  document.getElementById('coverHint').textContent = periodLabel(r) + ' · оплачено — по блокам декад, как в таблице · запас — с начала учёта по сегодня';
 
   var cols = [
     { key: 'name', label: 'Контрагент', left: true, fmt: function (v, r2) { return r2._name; } },
@@ -1121,6 +1124,7 @@ function renderCover() {
   function block(title, list, totalLabel) {
     var items = list.map(function (g) { return { g: g, a: agg(g.rows, r[0], r[1]), cv: coverage(g) }; }).filter(function (x) { return x.a.fact || x.a.factpay || x.g.rows.some(function (d) { return inRange(d.deliv, r[0], r[1]); }); });
     if (!items.length) return;
+    items.forEach(function (x) { x.a.factpay = aggPay(x.g.rows, ymC, decC).factpay; });
     rows.push({ _kind: 'group', _label: title });
     var t = { cons: 0, mwh: 0, paid: 0, diff: 0, reserve: 0 };
     items.forEach(function (x) {
@@ -1148,7 +1152,9 @@ function renderCover() {
   var dates = dateList(r[0], r[1]);
   var trendRows = state.partner === 'all' ? rowsOf(bl) : rowsAll;
   document.getElementById('coverTrendTitle').textContent = state.partner === 'all' ? 'Накопительно: потребление и оплаты покупателей' : 'Накопительно: потребление и оплаты';
-  var mc = dailyMap(trendRows, 'fact', 'deliv', true), mp = dailyMap(trendRows.filter(function (d) { return !d._p.refund; }), 'factpay', 'pay');
+  var mc = dailyMap(trendRows, 'fact', 'deliv', true), mp = {};
+  // Оплаты — по блоку декады; платёж до начала периода (аванс) ставим на первый день, после конца — на последний.
+  trendRows.forEach(function (d) { if (d._p.refund || !d.factpay) return; var md = rowMonthDecade(d); if (md.ym !== ymC || (decC && md.dec !== decC)) return; var dk = d.pay < r[0] ? r[0] : (d.pay > r[1] ? r[1] : d.pay); mp[dk] = (mp[dk] || 0) + d.factpay; });
   var cc = 0, cp = 0, consArr = [], paidArr = [];
   dates.forEach(function (d) { if (d > today) { consArr.push(null); paidArr.push(null); return; } cc += mc[d] || 0; cp += mp[d] || 0; consArr.push(Math.round(cc)); paidArr.push(Math.round(cp)); });
   if (!cc && !cp) emptyChart('chCoverTrend');
