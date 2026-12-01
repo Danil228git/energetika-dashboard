@@ -491,7 +491,15 @@ function parsePayload(text) {
     g.partners = g.sheets.map(function (id) { return d.byId[id]; }).filter(Boolean);
     g.refund = g.partners.some(function (p) { return p.refund; });
     g.hasProfit = g.partners.some(function (p) { return p.hasProfit; });
-    g.terms = g.partners[0] ? g.partners[0].terms : {};
+    g.terms = g.partners[0] ? Object.assign({}, g.partners[0].terms) : {};
+    // У контрагента из нескольких блоков (листов или таблиц) дисконт/фикс могут различаться — тогда показываем список блоков.
+    if (g.partners.length > 1) {
+      var same = function (k) { return g.partners.every(function (p) { return p.terms[k] === g.partners[0].terms[k]; }); };
+      if (!same('disc')) g.terms.disc = null;
+      if (!same('fix')) g.terms.fix = null;
+      var blocks = g.partners.map(function (p) { return p.block; }).filter(Boolean);
+      if (blocks.length) g.terms.blocks = blocks;
+    }
     g.rows = [];
     g.partners.forEach(function (p) { g.rows = g.rows.concat(p.days); });
   });
@@ -816,6 +824,7 @@ function termText(t, withDisc) {
   if (withDisc) {
     if (t.disc) s += (s ? ', ' : '') + 'дисконт ' + fmtNum(t.disc * 100, 2) + ' %';
     if (t.fix) s += (s ? ', ' : '') + 'фикс ' + fmtNum(t.fix, 2);
+    if (t.blocks) s += (s ? ' · ' : '') + 'блоки: ' + t.blocks.join(', ');
   }
   return s;
 }
