@@ -797,9 +797,9 @@ function renderToday() {
   }
   var cols = [
     { key: 'name', label: 'Контрагент', left: true, fmt: function (v, r) { return r._name; } },
-    { key: 'cons', label: 'Потребление сегодня', short: 'Потребление', fmt: function (v, r) { return v === null ? '—' : fmtNum(v, 0) + (r.mwh ? ' <span class="pill">' + fmtNum(r.mwh, 0) + ' МВт·ч</span>' : ''); } },
     { key: 'plan', label: 'План сегодня', fmt: function (v) { return v ? fmtNum(v, 0) : '—'; } },
     { key: 'fact', label: 'Оплачено сегодня', short: 'Оплачено', fmt: function (v) { return v ? fmtNum(v, 0) : '—'; } },
+    { key: 'cons', label: 'Потребление сегодня', short: 'Потребление', fmt: function (v, r) { return v === null ? '—' : fmtNum(v, 0) + (r.mwh ? ' <span class="pill">' + fmtNum(r.mwh, 0) + ' МВт·ч</span>' : ''); } },
     { key: 'debt', label: 'Долг, ' + decN + '-я декада', short: 'Долг, декада', fmt: function (v) { return debtTxt(v); }, cls: function (v) { return v > 1 ? 'neg' : (v < -1 ? 'pos' : ''); } },
     { key: 'debtM', label: 'Долг, месяц', fmt: function (v) { return debtTxt(v); }, cls: function (v) { return v > 1 ? 'neg' : (v < -1 ? 'pos' : ''); } },
     { key: 'st', label: 'Статус', skipCard: true, fmt: function (v, r) { return r._st_html || ''; } }
@@ -866,17 +866,19 @@ function renderPayAll(r) {
   var cols = [
     { key: 'name', label: 'Декада', left: true },
     { key: 'bp', label: 'Покупатели: план', short: 'Покуп. план', fmt: num0 }, { key: 'bf', label: 'Покупатели: факт', short: 'Покуп. факт', fmt: num0 },
+    { key: 'bc', label: 'Покупатели: потребление', short: 'Покуп. потребл.', fmt: num0 },
     { key: 'bd', label: 'Факт − план', short: 'Покуп. разница', fmt: function (v) { return fmtSigned(v, 0); }, cls: signCls },
     { key: 'sp', label: 'Поставщики: план', short: 'Пост. план', fmt: num0 }, { key: 'sf', label: 'Поставщики: факт', short: 'Пост. факт', fmt: num0 },
+    { key: 'sc', label: 'Поставщики: закупка', short: 'Пост. закупка', fmt: num0 },
     { key: 'sd', label: 'Факт − план', short: 'Пост. разница', fmt: function (v) { return fmtSigned(v, 0); }, cls: signCls }
   ];
   var rows = [];
   [1, 2, 3].forEach(function (k) {
     var dr = decadeRange(ym, k), a1 = aggPay(bRows, ym, k), a2 = aggPay(sRows, ym, k);
-    rows.push({ name: k + '-я декада · ' + dShort(dr[0]) + '—' + dShort(dr[1]), bp: a1.plan, bf: a1.factpay, bd: a1.factpay - a1.planToDate, sp: a2.plan, sf: a2.factpay, sd: a2.factpay - a2.planToDate, _cls: state.decade === String(k) ? 'hl' : '' });
+    rows.push({ name: k + '-я декада · ' + dShort(dr[0]) + '—' + dShort(dr[1]), bp: a1.plan, bf: a1.factpay, bc: agg(bRows, dr[0], dr[1]).fact, bd: a1.factpay - a1.planToDate, sp: a2.plan, sf: a2.factpay, sc: agg(sRows, dr[0], dr[1]).fact, sd: a2.factpay - a2.planToDate, _cls: state.decade === String(k) ? 'hl' : '' });
   });
-  var m1 = aggPay(bRows, ym, null), m2 = aggPay(sRows, ym, null);
-  rows.push({ _kind: 'total', name: 'Итого ' + monthLabel(ym), bp: m1.plan, bf: m1.factpay, bd: m1.factpay - m1.planToDate, sp: m2.plan, sf: m2.factpay, sd: m2.factpay - m2.planToDate });
+  var mr = [ym + '-01', monthEnd(ym + '-01')], m1 = aggPay(bRows, ym, null), m2 = aggPay(sRows, ym, null), mc1 = agg(bRows, mr[0], mr[1]), mc2 = agg(sRows, mr[0], mr[1]);
+  rows.push({ _kind: 'total', name: 'Итого ' + monthLabel(ym), bp: m1.plan, bf: m1.factpay, bc: mc1.fact, bd: m1.factpay - m1.planToDate, sp: m2.plan, sf: m2.factpay, sc: mc2.fact, sd: m2.factpay - m2.planToDate });
   renderTableCards('tblDecades', 'tcDecades', cols, rows);
 }
 
@@ -934,7 +936,7 @@ function renderPayOne(g) {
   }
 
   var multi = g.partners.length > 1;
-  var cols = ['Поставка'].concat(multi ? ['Блок'] : [], ['Платёж', 'МВт', 'Цена', 'Потребление', 'Сумма с НДС', 'План', 'Факт', 'Факт − план', 'Баланс']);
+  var cols = ['Поставка'].concat(multi ? ['Блок'] : [], ['Платёж', 'МВт', 'Цена', 'Сумма с НДС', 'План', 'Факт', 'Потребление', 'Факт − план', 'Баланс']);
   if (g.hasProfit) cols.push('Доходность');
   var th = '<thead><tr>' + cols.map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr></thead><tbody>';
   var body = '';
@@ -946,14 +948,14 @@ function renderPayOne(g) {
       var tags = (d.kind === 1 ? '<span class="pill">аванс</span>' : '') + (d.pay > today ? '<span class="pill">план</span>' : '');
       var priceV = d.kind === 1 ? (d.nkre !== null ? d.nkre : d.price) : (d.fix !== null ? d.fix : d.price);
       var df = (d.plan !== null || d.factpay !== null) && d.pay <= today ? (d.factpay || 0) - (d.plan || 0) : null;
-      body += '<tr class="' + cls + '"><td>' + dFull(d.deliv) + tags + '</td>' + (multi ? '<td>' + (d._p.block || '—') + '</td>' : '') + '<td>' + dFull(d.pay) + '</td><td>' + (d.mw === null ? '—' : fmtNum(d.mw, 0)) + '</td><td>' + (priceV === null ? '—' : fmtNum(priceV, 2)) + '</td><td>' + (d.kind === 0 ? fmtNum(d.fact, 0) : '') + '</td><td>' + fmtNum(d.sum, 0) + '</td><td>' + fmtNum(d.plan, 0) + '</td><td>' + fmtNum(d.factpay, 0) + '</td><td class="' + signCls(df) + '">' + (df === null ? '—' : fmtSigned(df, 0)) + '</td><td class="' + negCls(d.bal) + '">' + fmtNum(d.bal, 0) + '</td>' + (g.hasProfit ? '<td class="' + negCls(d.profit) + '">' + fmtNum(d.profit, 0) + '</td>' : '') + '</tr>';
+      body += '<tr class="' + cls + '"><td>' + dFull(d.deliv) + tags + '</td>' + (multi ? '<td>' + (d._p.block || '—') + '</td>' : '') + '<td>' + dFull(d.pay) + '</td><td>' + (d.mw === null ? '—' : fmtNum(d.mw, 0)) + '</td><td>' + (priceV === null ? '—' : fmtNum(priceV, 2)) + '</td><td>' + fmtNum(d.sum, 0) + '</td><td>' + fmtNum(d.plan, 0) + '</td><td>' + fmtNum(d.factpay, 0) + '</td><td>' + (d.kind === 0 ? fmtNum(d.fact, 0) : '') + '</td><td class="' + signCls(df) + '">' + (df === null ? '—' : fmtSigned(df, 0)) + '</td><td class="' + negCls(d.bal) + '">' + fmtNum(d.bal, 0) + '</td>' + (g.hasProfit ? '<td class="' + negCls(d.profit) + '">' + fmtNum(d.profit, 0) + '</td>' : '') + '</tr>';
     });
     if (decs[k].length) {
       var t2 = tD[k], dd = t2.fact - t2.planDue;
-      body += '<tr class="sub"><td>Итого ' + k + '-я декада</td>' + (multi ? '<td></td>' : '') + '<td></td><td>' + fmtNum(t2.mwh, 0) + ' МВт·ч</td><td></td><td>' + fmtNum(t2.cons, 0) + '</td><td>' + fmtNum(t2.sumVat, 0) + '</td><td>' + fmtNum(t2.plan, 0) + '</td><td>' + fmtNum(t2.fact, 0) + '</td><td class="' + signCls(dd) + '">' + fmtSigned(dd, 0) + '</td><td></td>' + (g.hasProfit ? '<td>' + (t2.profit === null ? '—' : fmtNum(t2.profit, 0)) + '</td>' : '') + '</tr>';
+      body += '<tr class="sub"><td>Итого ' + k + '-я декада</td>' + (multi ? '<td></td>' : '') + '<td></td><td>' + fmtNum(t2.mwh, 0) + ' МВт·ч</td><td></td><td>' + fmtNum(t2.sumVat, 0) + '</td><td>' + fmtNum(t2.plan, 0) + '</td><td>' + fmtNum(t2.fact, 0) + '</td><td>' + fmtNum(t2.cons, 0) + '</td><td class="' + signCls(dd) + '">' + fmtSigned(dd, 0) + '</td><td></td>' + (g.hasProfit ? '<td>' + (t2.profit === null ? '—' : fmtNum(t2.profit, 0)) + '</td>' : '') + '</tr>';
     }
   });
-  body += '<tr class="total"><td>Итого ' + monthLabel(ym) + '</td>' + (multi ? '<td></td>' : '') + '<td></td><td>' + fmtNum(tM.mwh, 0) + ' МВт·ч</td><td></td><td>' + fmtNum(tM.cons, 0) + '</td><td>' + fmtNum(tM.sumVat, 0) + '</td><td>' + fmtNum(tM.plan, 0) + '</td><td>' + fmtNum(tM.fact, 0) + '</td><td class="' + signCls(diff) + '">' + fmtSigned(diff, 0) + '</td><td></td>' + (g.hasProfit ? '<td>' + (tM.profit === null ? '—' : fmtNum(tM.profit, 0)) + '</td>' : '') + '</tr>';
+  body += '<tr class="total"><td>Итого ' + monthLabel(ym) + '</td>' + (multi ? '<td></td>' : '') + '<td></td><td>' + fmtNum(tM.mwh, 0) + ' МВт·ч</td><td></td><td>' + fmtNum(tM.sumVat, 0) + '</td><td>' + fmtNum(tM.plan, 0) + '</td><td>' + fmtNum(tM.fact, 0) + '</td><td>' + fmtNum(tM.cons, 0) + '</td><td class="' + signCls(diff) + '">' + fmtSigned(diff, 0) + '</td><td></td>' + (g.hasProfit ? '<td>' + (tM.profit === null ? '—' : fmtNum(tM.profit, 0)) + '</td>' : '') + '</tr>';
   document.getElementById('pTableHint').textContent = g.name + ' · ' + monthLabel(ym) + ' · «Потребление» — фактическое за сутки поставки, грн · «Факт − план» только по дням до сегодня';
   document.getElementById('tblDays').innerHTML = th + body + '</tbody>';
 }
@@ -1042,9 +1044,9 @@ function renderCover() {
   var cols = [
     { key: 'name', label: 'Контрагент', left: true, fmt: function (v, r2) { return r2._name; } },
     { key: 'term', label: 'Условия', left: true, fmt: function (v) { return v || '—'; } },
+    { key: 'paid', label: 'Оплачено, ₴', short: 'Оплачено', fmt: num0 },
     { key: 'cons', label: 'Потреблено, ₴', short: 'Потреблено', fmt: num0 },
     { key: 'mwh', label: 'МВт·ч', fmt: num0 },
-    { key: 'paid', label: 'Оплачено, ₴', short: 'Оплачено', fmt: num0 },
     { key: 'reserve', label: 'Запас, ₴', short: 'Запас, ₴', fmt: function (v, r2) { return r2._refund ? '—' : fmtSigned(v, 0); }, cls: function (v, r2) { return r2._refund ? '' : signCls(v); } },
     { key: 'days', label: 'Запас, дней', short: 'Запас, дней', fmt: function (v, r2) { return r2._refund || v === null || v === undefined ? '—' : fmtNum(v, 1) + (r2._termN !== null && r2._termN !== undefined ? ' / ' + r2._termN : ''); }, cls: function (v, r2) { return r2._st === 'bad' ? 'neg' : (r2._st === 'warn' ? 'wrn' : ''); } },
     { key: 'st', label: 'Статус', skipCard: true, fmt: function (v, r2) { return r2._st_html || ''; } }
