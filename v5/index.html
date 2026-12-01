@@ -1029,7 +1029,7 @@ function renderPayOne(g) {
   h += kpi(diffP < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diffP)), '₴', 'факт − план к сегодняшнему дню' + (selDec ? ', ' + selDec + '-я декада' : ''), diffP < -1 ? 'down' : (diffP > 1 ? 'up' : ''));
   h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tP.cons), '₴', fmtNum(tP.mwh, 0) + ' МВт·ч' + (selDec ? ' за декаду' : ' за месяц') + ' · по ' + dShort(today));
   h += kpi('Доходность', g.hasProfit && tP.profit !== null ? fmtCompact(tP.profit) : '—', g.hasProfit ? '₴' : '', g.hasProfit ? (selDec ? 'за декаду' : 'за месяц') + ' по дням поставки' : 'колонки нет на листе');
-  h += kpi('Условия', termText(g.terms, false) || '—', '', termText({ disc: g.terms.disc, fix: g.terms.fix }, true) + (g.partners.length > 1 ? ' · блоков: ' + g.partners.length : ''));
+  h += kpi('Условия', termText(g.terms, false) || '—', '', termText({ disc: g.terms.disc, fix: g.terms.fix, blocks: g.terms.blocks }, true));
   document.getElementById('payKpis').innerHTML = h;
   document.getElementById('pPayTitle').textContent = g.name + ': платежи по дням, ' + monthLabel(ym);
 
@@ -1152,7 +1152,7 @@ function renderCover() {
     h += kpi('Оплачено за период', fmtCompact(a.factpay), '₴', 'по блоку декады, как в таблице: аванс входит в свою декаду');
     h += kpi(cv.reserve >= 0 ? 'Запас на сегодня' : (g0.role === 'supplier' ? 'Мы должны' : 'Долг'), fmtCompact(Math.abs(cv.reserve)), '₴', 'оплачено ' + fmtCompact(cv.paid) + ' − потреблено по ' + dShort(today) + ' ' + fmtCompact(cv.consumed) + (Math.abs(cv.carry) > 1000 ? ' · с прошлых периодов ' + (cv.carry > 0 ? '+' : '−') + fmtCompact(Math.abs(cv.carry)) : ''), cv.reserve >= 0 ? 'up' : 'down');
     h += kpi('Запас в днях', cv.days === null ? '—' : fmtNum(cv.days, 1), cv.days === null ? '' : 'дн.', (cv.label ? '<span class="st ' + cv.st + '">' + cv.label + '</span> ' : '') + (cv.avgDay ? fmtCompact(cv.reserve) + ' ÷ ' + fmtCompact(cv.avgDay) + ' в день (среднее по известным дням периода, до 7)' : '') + (cv.term !== null ? ' · условие ' + termStr(cv.term) + (cv.current && cv.term > 0 ? ': оплачено вперёд должно быть ≥ ' + cv.term + ' дн.' : '') : ''), '', runwayHtml(cv, false));
-    h += kpi('Условия', termText(g0.terms, false) || '—', '', termText({ disc: g0.terms.disc, fix: g0.terms.fix }, true) + (g0.terms.comment ? ' · ' + esc(g0.terms.comment) : ''));
+    h += kpi('Условия', termText(g0.terms, false) || '—', '', termText({ disc: g0.terms.disc, fix: g0.terms.fix, blocks: g0.terms.blocks }, true) + (g0.terms.comment ? ' · ' + esc(g0.terms.comment) : ''));
   }
   document.getElementById('coverKpis').innerHTML = h;
   document.getElementById('coverHint').textContent = periodLabel(r) + ' · потреблено — по сегодняшний день · оплачено — по блокам декад, как в таблице · запас = оплачено − потреблено · дней = запас ÷ среднесуточное потребление';
