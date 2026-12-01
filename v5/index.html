@@ -849,7 +849,7 @@ function todayFigures(g, today) {
   var isSup = g.role === 'supplier';
   if (f.debt > 1) { f.st = f.factToday > 0 && f.factToday >= f.planToday ? 'warn' : 'bad'; f.label = (isSup ? 'недоплата' : 'долг') + (f.since ? ' с ' + dShort(f.since) : ''); }
   else if (f.planToday > 0 && f.factToday + 1 < f.planToday) { f.st = 'warn'; f.label = 'сегодня не оплачено'; }
-  else if (f.planToday > 0 || paidD > 0) { f.st = 'good'; f.label = f.debt < -1 ? 'переплата' : 'оплачено'; }
+  else if (f.planToday > 0 || paidD > 0 || f.factToday > 0) { f.st = 'good'; f.label = f.debt < -1 ? 'переплата' : 'оплачено'; }
   else if (f.debtM > 1) { f.st = 'bad'; f.label = (isSup ? 'недоплата' : 'долг') + ' за месяц'; }
   else { f.st = ''; f.label = 'платежа нет'; }
   if (g.refund) f.label += ', постфактум';
