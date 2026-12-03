@@ -420,6 +420,7 @@ var API_URL = 'https://script.google.com/macros/s/AKfycbxAyPqkHv3KlGvMecVPkseHet
 var WD_NAMES = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
 var WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
 var MONTHS = ['январь', 'февраль', 'март', 'апрель', 'май', 'июнь', 'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'];
+var MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 var MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 var TABS = ['pay', 'cover', 'profit', 'saldo', 'rdn'];
 
@@ -767,11 +768,16 @@ function termText(t, withDisc) {
 function todayFigures(g, today) {
   var ym = today.slice(0, 7), dec = decadeOf(today);
   var f = { planToday: 0, factToday: 0, consToday: null, mwhToday: 0, debt: 0, debtM: 0, since: null };
-  var dueD = 0, paidD = 0, dueM = 0, paidM = 0, byDay = {};
+  var dueD = 0, paidD = 0, dueM = 0, paidM = 0, byDay = {}, oth = {}, curToday = 0;
   g.rows.forEach(function (d) {
-    if (d.pay === today) { f.planToday += d.plan || 0; f.factToday += d.factpay || 0; }
-    if (d.kind === 0 && d.deliv === today && d.fact !== null) { f.consToday = (f.consToday || 0) + d.fact; f.mwhToday += d.mwh || 0; }
     var md = rowMonthDecade(d);
+    if (d.pay === today) {
+      f.planToday += d.plan || 0; f.factToday += d.factpay || 0;
+      // Сегодняшний платёж может относиться к прошлой декаде (постоплата): запоминаем её блок.
+      if (md.ym !== ym || md.dec !== dec) oth[md.ym + '-' + md.dec] = { ym: md.ym, dec: md.dec, due: 0, paid: 0 };
+      else curToday += Math.abs(d.plan || 0) + Math.abs(d.factpay || 0);
+    }
+    if (d.kind === 0 && d.deliv === today && d.fact !== null) { f.consToday = (f.consToday || 0) + d.fact; f.mwhToday += d.mwh || 0; }
     if (md.ym !== ym || d.pay > today) return;
     dueM += d.plan || 0; paidM += d.factpay || 0;
     if (md.dec === dec) { dueD += d.plan || 0; paidD += d.factpay || 0; byDay[d.pay] = (byDay[d.pay] || 0) + (d.factpay || 0) - (d.plan || 0); }
@@ -779,7 +785,19 @@ function todayFigures(g, today) {
   var cum = 0; Object.keys(byDay).sort().forEach(function (d) { cum += byDay[d]; if (cum < -1) { if (!f.since) f.since = d; } else f.since = null; });
   f.debt = dueD - paidD; f.debtM = dueM - paidM;
   var isSup = g.role === 'supplier';
+  var othKeys = Object.keys(oth), o = null, oName = '', oDebt = 0;
+  if (othKeys.length && !curToday) {
+    g.rows.forEach(function (d) {
+      var md = rowMonthDecade(d), k = md.ym + '-' + md.dec;
+      if (oth[k] && d.pay <= today) { oth[k].due += d.plan || 0; oth[k].paid += d.factpay || 0; }
+    });
+    o = oth[othKeys.sort()[othKeys.length - 1]];
+    oName = o.dec + '-ю декаду ' + MONTHS_GEN[+o.ym.slice(5, 7) - 1];
+    oDebt = o.due - o.paid;
+  }
   if (f.debt > 1) { f.st = f.factToday > 0 && f.factToday >= f.planToday ? 'warn' : 'bad'; f.label = (isSup ? 'недоплата' : 'долг') + (f.since ? ' с ' + dShort(f.since) : ''); }
+  else if (o && f.factToday > 0) { f.st = oDebt > 1 ? 'warn' : 'good'; f.label = 'оплачено за ' + oName + (oDebt > 1 ? ', ' + (isSup ? 'недоплата ' : 'долг ') + fmtCompact(oDebt) : ''); }
+  else if (o && f.planToday > 0) { f.st = 'warn'; f.label = 'не оплачено за ' + oName; }
   else if (f.planToday > 0 && f.factToday + 1 < f.planToday) { f.st = 'warn'; f.label = 'сегодня не оплачено'; }
   else if (f.planToday > 0 || paidD > 0 || f.factToday > 0) { f.st = 'good'; f.label = f.debt < -1 ? 'переплата' : 'оплачено'; }
   else if (f.debtM > 1) { f.st = 'bad'; f.label = (isSup ? 'недоплата' : 'долг') + ' за месяц'; }
@@ -895,7 +913,8 @@ function renderPayOne(g) {
   var rows = g.rows.filter(function (d) { return rowMonthDecade(d).ym === ym; });
   var decs = { 1: [], 2: [], 3: [] };
   rows.forEach(function (d) { decs[rowMonthDecade(d).dec].push(d); });
-  [1, 2, 3].forEach(function (k) { decs[k].sort(function (a, b) { return (a.kind !== b.kind) ? b.kind - a.kind : (a.deliv < b.deliv ? -1 : (a.deliv > b.deliv ? 1 : (a._p.id < b._p.id ? -1 : 1))); }); });
+  var kRank = { 1: 0, 3: 0.5, 0: 1, 2: 2 }; // аванс и перенос — первыми, расчёт после декады — последним
+  [1, 2, 3].forEach(function (k) { decs[k].sort(function (a, b) { return (a.kind !== b.kind) ? kRank[a.kind] - kRank[b.kind] :(a.deliv < b.deliv ? -1 : (a.deliv > b.deliv ? 1 : (a._p.id < b._p.id ? -1 : 1))); }); });
   function tot(arr) {
     var t = { plan: 0, fact: 0, planDue: 0, mwh: 0, cons: 0, profit: null, sumVat: 0 }, seen = {};
     arr.forEach(function (d) {
@@ -948,7 +967,7 @@ function renderPayOne(g) {
     body += '<tr class="grp' + (state.decade === String(k) ? ' hl' : '') + '"><td colspan="' + cols.length + '">' + k + '-я декада · ' + dShort(dr[0]) + ' — ' + dShort(dr[1]) + (decs[k].length ? '' : ' · строк нет') + '</td></tr>';
     decs[k].forEach(function (d) {
       var cls = d.pay > today ? 'future' : '';
-      var tags = (d.kind === 1 ? '<span class="pill">аванс</span>' : '') + (d.pay > today ? '<span class="pill">план</span>' : '');
+      var tags = (d.kind === 1 ? '<span class="pill">аванс</span>' : (d.kind === 2 ? '<span class="pill">' + ((d.factpay || 0) < 0 ? 'возврат' : 'доплата') + ' после декады</span>' : (d.kind === 3 ? '<span class="pill">перенос из прошлой декады</span>' : ''))) + (d.pay > today ? '<span class="pill">план</span>' : '');
       var priceV = d.kind === 1 ? (d.nkre !== null ? d.nkre : d.price) : (d.fix !== null ? d.fix : d.price);
       var df = (d.plan !== null || d.factpay !== null) && d.pay <= today ? (d.factpay || 0) - (d.plan || 0) : null;
       body += '<tr class="' + cls + '"><td>' + dFull(d.deliv) + tags + '</td>' + (multi ? '<td>' + (d._p.block || '—') + '</td>' : '') + '<td>' + dFull(d.pay) + '</td><td>' + (d.mw === null ? '—' : fmtNum(d.mw, 0)) + '</td><td>' + (priceV === null ? '—' : fmtNum(priceV, 2)) + '</td><td>' + fmtNum(d.sum, 0) + '</td><td>' + fmtNum(d.plan, 0) + '</td><td>' + fmtNum(d.factpay, 0) + '</td><td>' + (d.kind === 0 ? fmtNum(d.fact, 0) : '') + '</td><td class="' + signCls(df) + '">' + (df === null ? '—' : fmtSigned(df, 0)) + '</td><td class="' + negCls(d.bal) + '">' + fmtNum(d.bal, 0) + '</td>' + (g.hasProfit ? '<td class="' + negCls(d.profit) + '">' + fmtNum(d.profit, 0) + '</td>' : '') + '</tr>';
@@ -970,7 +989,77 @@ function renderPay() {
   document.getElementById('todayCard').hidden = !!one;
   document.getElementById('payAll').hidden = !!one;
   document.getElementById('payOne').hidden = !one;
-  if (one) renderPayOne(one); else { renderToday(); renderPayAll(r); }
+  // Выбран текущий период — блок «Сегодня»; любой другой — тот же блок, но с итогами выбранного периода
+  // и только с контрагентами, которые в нём были.
+  var td = DATA.meta.today, selYm = state.month || td.slice(0, 7), selDec = state.decade === 'all' ? null : +state.decade;
+  var other = selYm !== td.slice(0, 7) || (selDec !== null && selDec !== decadeOf(td));
+  var hint = document.querySelector('#todayCard .today-head .hint');
+  if (hint && !hint.getAttribute('data-today')) hint.setAttribute('data-today', hint.textContent);
+  document.getElementById('priceTile').hidden = other;
+  if (one) renderPayOne(one);
+  else {
+    if (other) renderPeriodTable(r, selYm, selDec); else { if (hint) hint.textContent = hint.getAttribute('data-today'); renderToday(); }
+    renderPayAll(r);
+  }
+}
+/* Был ли контрагент в выбранном периоде: есть строки блока декады или дни поставки в диапазоне. */
+function activeIn(g, ym, dec, r) {
+  return g.rows.some(function (d) { var md = rowMonthDecade(d); return (md.ym === ym && (!dec || md.dec === dec)) || (d.kind === 0 && inRange(d.deliv, r[0], r[1])); });
+}
+function periodName(ym, dec) { return dec ? dec + '-я декада ' + MONTHS_GEN[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4) : monthLabel(ym); }
+/* Главная таблица за выбранный прошлый или будущий период: план, оплачено, потребление и долг именно за него. */
+function renderPeriodTable(r, ym, dec) {
+  var today = DATA.meta.today, pName = periodName(ym, dec);
+  document.getElementById('todayTitle').textContent = pName.charAt(0).toUpperCase() + pName.slice(1) + ' · ' + periodLabel(r);
+  var hint = document.querySelector('#todayCard .today-head .hint');
+  if (hint) hint.textContent = 'итоги выбранного периода по блокам декад, как «Итого» в таблице; только контрагенты, которые были в этом периоде; у поставщиков долг — наша недоплата';
+  var cols = [
+    { key: 'name', label: 'Контрагент', left: true, fmt: function (v, x) { return x._name; } },
+    { key: 'plan', label: 'План за период', short: 'План', fmt: function (v) { return v ? fmtNum(v, 0) : '—'; } },
+    { key: 'fact', label: 'Оплачено', fmt: function (v) { return v ? fmtNum(v, 0) : '—'; } },
+    { key: 'cons', label: 'Потребление', fmt: function (v, x) { return !v ? '—' : fmtNum(v, 0) + (x.mwh ? ' <span class="pill">' + fmtNum(x.mwh, 0) + ' МВт·ч</span>' : ''); } },
+    { key: 'debt', label: 'Долг (план − оплачено)', short: 'Долг', fmt: function (v) { return debtTxt(v); }, cls: function (v) { return v > 1 ? 'neg' : (v < -1 ? 'pos' : ''); } },
+    { key: 'pc', label: 'Оплачено − потребление', short: 'Опл. − потр.', fmt: function (v, x) { return x._noCons ? '—' : fmtSigned(v, 0); }, cls: function (v, x) { return x._noCons ? '' : signCls(v); } },
+    { key: 'st', label: 'Статус', skipCard: true, fmt: function (v, x) { return x._st_html || ''; } }
+  ];
+  var rows = [], tot = {};
+  function block(title, list, totalLabel) {
+    var items = list.filter(function (g) { return activeIn(g, ym, dec, r); }).map(function (g) {
+      var p = aggPay(g.rows, ym, dec), a = agg(g.rows, r[0], r[1]);
+      return { g: g, plan: p.plan, due: p.planToDate, paid: p.factpay, cons: a.fact, mwh: a.mwh };
+    });
+    if (!items.length) return;
+    rows.push({ _kind: 'group', _label: title });
+    var t = { plan: 0, fact: 0, cons: 0, mwh: 0, debt: 0, pc: 0 }, isSup = list[0].role === 'supplier';
+    items.forEach(function (x) {
+      var debt = x.due - x.paid, st, label;
+      if (x.g.refund) { st = 'good'; label = 'постфактум'; }
+      else if (!x.due && !x.paid) { st = ''; label = 'впереди'; }
+      // Разница до 100 ₴ — копейки округления в листе, декада закрыта.
+      else if (debt > 100) { st = 'bad'; label = isSup ? 'недоплата' : 'долг'; }
+      else if (debt < -100) { st = 'warn'; label = 'переплата'; }
+      else { st = 'good'; label = r[1] < today ? 'закрыто' : 'оплачено по плану'; }
+      t.plan += x.plan; t.fact += x.paid; t.cons += x.cons; t.mwh += x.mwh; t.debt += debt; t.pc += x.paid - x.cons;
+      rows.push({ name: x.g.name, _name: '<span class="sw" style="background:' + groupColor(x.g) + '"></span>' + esc(x.g.name), plan: x.plan, fact: x.paid, cons: x.cons, mwh: x.mwh, debt: debt, pc: x.paid - x.cons, _noCons: !x.cons, _st_html: '<span class="st ' + st + '">' + label + '</span>' });
+    });
+    rows.push({ _kind: 'total', name: totalLabel, _name: totalLabel, plan: t.plan, fact: t.fact, cons: t.cons, mwh: t.mwh, debt: t.debt, pc: t.pc, _noCons: !t.cons });
+    tot[isSup ? 's' : 'b'] = t;
+  }
+  block('Покупатели — платят нам', buyersG(), 'Итого покупатели');
+  block('Поставщики — платим мы', suppliersG(), 'Итого поставщики');
+  if (!rows.length) rows.push({ _kind: 'group', _label: 'В этом периоде контрагентов нет' + (r[1] < DATA.meta.groups.reduce(function (m, g) { return !m || g.firstDate < m ? g.firstDate : m; }, null) ? ' — данные в таблице начинаются позже' : '') });
+  renderTableCards('tblToday', 'tcToday', cols, rows);
+  var sumEl = document.getElementById('todaySummary');
+  if (sumEl) {
+    var parts = [];
+    function said(t, who, owe) {
+      if (!t) return;
+      parts.push(who + ': оплачено <b>' + fmtCompact(t.fact) + ' ₴</b> из плана <b>' + fmtCompact(t.plan) + ' ₴</b>' +
+        (t.debt > 100 ? ', ' + owe + ' <b class="neg">' + fmtCompact(t.debt) + ' ₴</b>' : (t.debt < -100 ? ', переплата <b class="pos">' + fmtCompact(-t.debt) + ' ₴</b>' : ', закрыто')));
+    }
+    said(tot.b, 'Покупатели', 'долг'); said(tot.s, 'поставщики', 'наша недоплата');
+    sumEl.innerHTML = parts.length ? 'За ' + (dec ? dec + '-ю декаду ' + MONTHS_GEN[+ym.slice(5, 7) - 1] : monthLabel(ym)) + '. ' + parts.join('; ') + '.' : 'В этом периоде платежей нет.';
+  }
 }
 
 /* ============================================================
@@ -1354,10 +1443,14 @@ function renderChips() {
   mc.querySelectorAll('.chip').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-month') === state.month)); });
   document.querySelectorAll('#decadeChips .chip').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-dec') === String(state.decade))); });
   var pc = document.getElementById('partnerChips');
-  if (!pc.getAttribute('data-ready')) {
-    pc.setAttribute('data-ready', '1');
+  // Только контрагенты выбранного периода (и выбранный сейчас, даже если его в периоде не было).
+  var rP = periodRange(), ymP = state.month || DATA.meta.today.slice(0, 7), decP = state.decade === 'all' ? null : +state.decade;
+  var act = function (g) { return g.key === state.partner || activeIn(g, ymP, decP, rP); };
+  var actKey = groups().filter(act).map(function (g) { return g.key; }).join('|');
+  if (pc.getAttribute('data-keys') !== actKey) {
+    pc.setAttribute('data-keys', actKey);
     var html = '<button class="chip" type="button" data-g="all">Все</button>';
-    var bl = buyersG(), sl = suppliersG();
+    var bl = buyersG().filter(act), sl = suppliersG().filter(act);
     if (bl.length) html += '<span class="chip sep">покупатели:</span>' + bl.map(function (g) { return '<button class="chip" type="button" data-g="' + g.key + '"><span class="sw" style="background:' + groupColor(g) + '"></span>' + esc(g.name) + '</button>'; }).join('');
     if (sl.length) html += '<span class="chip sep">поставщики:</span>' + sl.map(function (g) { return '<button class="chip" type="button" data-g="' + g.key + '"><span class="sw" style="background:' + groupColor(g) + '"></span>' + esc(g.name) + '</button>'; }).join('');
     pc.innerHTML = html;
