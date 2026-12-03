@@ -1075,7 +1075,10 @@ function renderPayOne(g) {
     var ongoing = [1, 2, 3].map(function (k) { var dr = decadeRange(ym, k); return dr[1] > today; });
     upsertChart('chPDecades', { type: 'bar', data: { labels: ['1-я декада', '2-я декада', '3-я декада'], datasets: [barDs('План', [tD[1].plan, tD[2].plan, tD[3].plan], rgba(c.muted, 0.45), { maxBarThickness: 40 }), barDs('Факт', [tD[1].fact, tD[2].fact, tD[3].fact], ongoing.map(function (o) { return o ? rgba(col, 0.5) : col; }), { maxBarThickness: 40 })] },
       options: baseOptions({ layout: { padding: { top: 16 } }, plugins: { capLabels: { enabled: true, format: fmtCompact } } }) });
-    var mpp = dailyMap(rows, 'plan', 'pay'), mfp = dailyMap(rows, 'factpay', 'pay'), cum = 0, cumArr = [];
+    // Платежи блока с датой вне месяца (аванс в конце прошлого месяца, расчёт в начале следующего) кладём на границу месяца,
+    // иначе линия их не видит и в конце не сходится с плиткой «Долг / Недоплата».
+    var rowsP = rows.map(function (d) { return d.pay < mr[0] ? Object.assign({}, d, { pay: mr[0] }) : (d.pay > mr[1] ? Object.assign({}, d, { pay: mr[1] }) : d); });
+    var mpp = dailyMap(rowsP, 'plan', 'pay'), mfp = dailyMap(rowsP, 'factpay', 'pay'), cum = 0, cumArr = [];
     dates.forEach(function (d) { if (d <= today) { cum += (mfp[d] || 0) - (mpp[d] || 0); cumArr.push(Math.round(cum)); } else cumArr.push(null); });
     upsertChart('chPDiff', { type: 'line', data: { labels: dates.map(function (d) { return d.slice(8, 10); }), datasets: [lineDs('Факт − план накопительно', cumArr, col, { fill: { target: 'origin', above: rgba(c.good, 0.12), below: rgba(c.bad, 0.12) } })] },
       options: baseOptions({ plugins: { legend: { display: false }, decadeLines: { idx: [10, 20] }, futureShade: { fromIdx: futureIdx(dates) } }, layout: { padding: { top: 18 } }, scales: { x: { ticks: { maxTicksLimit: 16 } } } }) });
@@ -1246,9 +1249,9 @@ function renderCover() {
   var h = '';
   if (state.partner === 'all') {
     h += kpi('Покупатели потребили', fmtCompact(ab.fact), '₴', fmtNum(ab.mwh, 0) + ' МВт·ч за период');
-    h += kpi('Покупатели оплатили', fmtCompact(ab.factpay), '₴', (ab.factpay - ab.fact >= 0 ? 'впереди потребления на ' : 'отстают от потребления на ') + fmtCompact(Math.abs(ab.factpay - ab.fact)) + ' ₴', ab.factpay - ab.fact >= 0 ? 'up' : 'down');
+    h += kpi('Покупатели оплатили', fmtCompact(ab.factpay), '₴');
     h += kpi('У поставщиков купили', fmtCompact(as.fact), '₴', fmtNum(as.mwh, 0) + ' МВт·ч за период');
-    h += kpi('Поставщикам оплатили', fmtCompact(as.factpay), '₴', (as.factpay - as.fact >= 0 ? 'впереди закупки на ' : 'отстаём от закупки на ') + fmtCompact(Math.abs(as.factpay - as.fact)) + ' ₴', as.factpay - as.fact >= 0 ? 'up' : 'down');
+    h += kpi('Поставщикам оплатили', fmtCompact(as.factpay), '₴');
   } else {
     var g0 = sel[0], cv = coverage(g0, ymC, decC);
     h += kpi(g0.role === 'supplier' ? 'Куплено за период' : 'Потреблено за период', fmtCompact(a.fact), '₴', fmtNum(a.mwh, 0) + ' МВт·ч · по ' + dShort(today) + (a.factFuture ? ' · на период расписано ' + fmtCompact(a.fact + a.factFuture) + ' ₴' : ''));
