@@ -279,7 +279,7 @@ footer { color: var(--muted); font-size: 12px; padding-block: 8px 24px; }
           </div>
         </div>
         <div class="card resp" style="margin-top:14px">
-          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">по блокам декад, как в таблице: аванс — в той декаде, за которую заплачен</span></div>
+          <div class="card-h"><h2>Итоги по декадам</h2><span class="hint">по блокам декад, как в таблице: аванс — в той декаде, за которую заплачен · план — платежи со сроком по сегодня, весь план идущей декады — в пилюле «всего»</span></div>
           <div class="tbl-wrap"><table id="tblDecades"></table></div><div class="tcards" id="tcDecades"></div>
         </div>
       </div>
@@ -751,6 +751,12 @@ function deltaText(cur, prev, what, r) {
 function kpi(label, value, unit, delta, deltaClass) {
   return '<div class="kpi"><div class="l">' + label + '</div><div class="v">' + value + (unit ? '<small>' + unit + '</small>' : '') + '</div>' + (delta ? '<div class="d ' + (deltaClass || '') + '">' + delta + '</div>' : '') + '</div>';
 }
+/* Подпись плитки «План до сегодня»: весь план периода и часть, срок которой ещё не наступил. */
+function planSub(plan, due) {
+  var rest = plan - due;
+  return rest > 1 ? 'весь период ' + fmtCompact(plan) + ' ₴ · срок ещё не наступил: ' + fmtCompact(rest) + ' ₴' : 'срок всех платежей периода наступил';
+}
+function planCell(v, all) { return fmtNum(v, 0) + (all > v + 1 ? ' <span class="pill">всего ' + fmtCompact(all) + '</span>' : ''); }
 function termText(t, withDisc) {
   if (!t) return '';
   var s = t.prepayDays === 0 ? 'постфактум' : (t.prepayDays === null || t.prepayDays === undefined ? '' : 'D-' + t.prepayDays);
@@ -853,14 +859,14 @@ function renderPayAll(r) {
   var bRows = rowsOf(buyersG()), sRows = rowsOf(suppliersG());
   var ymA = state.month || today.slice(0, 7), decA = state.decade === 'all' ? null : +state.decade;
   var ab = aggPay(bRows, ymA, decA), as = aggPay(sRows, ymA, decA);
-  var h = kpi('Покупатели: план', fmtCompact(ab.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(ab.planToDate) + ' ₴');
+  var h = kpi('Покупатели: план до сегодня', fmtCompact(ab.planToDate), '₴', planSub(ab.plan, ab.planToDate));
   h += kpi('Покупатели: оплачено', fmtCompact(ab.factpay), '₴', ab.paidPct !== null ? fmtPct(ab.paidPct) + ' от плана до сегодня' : 'платежей не было', ab.paidPct !== null ? (ab.paidPct >= 100 ? 'up' : (ab.paidPct < 80 ? 'down' : 'warn')) : '');
   var dbB = ab.factpay - ab.planToDate;
-  h += kpi(dbB < -1 ? 'Покупатели: долг' : 'Покупатели: переплата', fmtCompact(Math.abs(dbB)), '₴', 'факт − план к сегодняшнему дню', dbB < -1 ? 'down' : (dbB > 1 ? 'up' : ''));
-  h += kpi('Поставщики: план', fmtCompact(as.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(as.planToDate) + ' ₴');
+  h += kpi(dbB < -1 ? 'Покупатели: долг' : 'Покупатели: переплата', fmtCompact(Math.abs(dbB)), '₴', dbB < -1 ? 'план до сегодня − оплачено' : 'оплачено − план до сегодня', dbB < -1 ? 'down' : (dbB > 1 ? 'up' : ''));
+  h += kpi('Поставщики: план до сегодня', fmtCompact(as.planToDate), '₴', planSub(as.plan, as.planToDate));
   h += kpi('Поставщики: оплачено', fmtCompact(as.factpay), '₴', as.paidPct !== null ? fmtPct(as.paidPct) + ' от плана до сегодня' : 'платежей не было', as.paidPct !== null ? (as.paidPct >= 100 ? 'up' : (as.paidPct < 80 ? 'down' : 'warn')) : '');
   var dbS = as.factpay - as.planToDate;
-  h += kpi(dbS < -1 ? 'Поставщики: недоплата' : 'Поставщики: переплата', fmtCompact(Math.abs(dbS)), '₴', 'факт − план к сегодняшнему дню', dbS < -1 ? 'down' : (dbS > 1 ? 'up' : ''));
+  h += kpi(dbS < -1 ? 'Поставщики: недоплата' : 'Поставщики: переплата', fmtCompact(Math.abs(dbS)), '₴', dbS < -1 ? 'план до сегодня − оплачено' : 'оплачено − план до сегодня', dbS < -1 ? 'down' : (dbS > 1 ? 'up' : ''));
   document.getElementById('payKpis').innerHTML = h;
   // Подпись под графиком: оплачено из плана к сегодняшнему дню и итог — недоплата или переплата.
   function footText(a, who) {
@@ -886,20 +892,20 @@ function renderPayAll(r) {
   var ym = (state.month || today.slice(0, 7));
   var cols = [
     { key: 'name', label: 'Декада', left: true },
-    { key: 'bp', label: 'Покупатели: план', short: 'Покуп. план', fmt: num0 }, { key: 'bf', label: 'Покупатели: факт', short: 'Покуп. факт', fmt: num0 },
+    { key: 'bp', label: 'Покупатели: план', short: 'Покуп. план', fmt: function (v, r) { return planCell(v, r.bpAll); } }, { key: 'bf', label: 'Покупатели: факт', short: 'Покуп. факт', fmt: num0 },
     { key: 'bc', label: 'Покупатели: потребление', short: 'Покуп. потребл.', fmt: num0 },
     { key: 'bd', label: 'Факт − план', short: 'Покуп. разница', fmt: function (v) { return fmtSigned(v, 0); }, cls: signCls },
-    { key: 'sp', label: 'Поставщики: план', short: 'Пост. план', fmt: num0 }, { key: 'sf', label: 'Поставщики: факт', short: 'Пост. факт', fmt: num0 },
+    { key: 'sp', label: 'Поставщики: план', short: 'Пост. план', fmt: function (v, r) { return planCell(v, r.spAll); } }, { key: 'sf', label: 'Поставщики: факт', short: 'Пост. факт', fmt: num0 },
     { key: 'sc', label: 'Поставщики: закупка', short: 'Пост. закупка', fmt: num0 },
     { key: 'sd', label: 'Факт − план', short: 'Пост. разница', fmt: function (v) { return fmtSigned(v, 0); }, cls: signCls }
   ];
   var rows = [];
   [1, 2, 3].forEach(function (k) {
     var dr = decadeRange(ym, k), a1 = aggPay(bRows, ym, k), a2 = aggPay(sRows, ym, k);
-    rows.push({ name: k + '-я декада · ' + dShort(dr[0]) + '—' + dShort(dr[1]), bp: a1.plan, bf: a1.factpay, bc: agg(bRows, dr[0], dr[1]).fact, bd: a1.factpay - a1.planToDate, sp: a2.plan, sf: a2.factpay, sc: agg(sRows, dr[0], dr[1]).fact, sd: a2.factpay - a2.planToDate, _cls: state.decade === String(k) ? 'hl' : '' });
+    rows.push({ name: k + '-я декада · ' + dShort(dr[0]) + '—' + dShort(dr[1]), bp: a1.planToDate, bpAll: a1.plan, bf: a1.factpay, bc: agg(bRows, dr[0], dr[1]).fact, bd: a1.factpay - a1.planToDate, sp: a2.planToDate, spAll: a2.plan, sf: a2.factpay, sc: agg(sRows, dr[0], dr[1]).fact, sd: a2.factpay - a2.planToDate, _cls: state.decade === String(k) ? 'hl' : '' });
   });
   var mr = [ym + '-01', monthEnd(ym + '-01')], m1 = aggPay(bRows, ym, null), m2 = aggPay(sRows, ym, null), mc1 = agg(bRows, mr[0], mr[1]), mc2 = agg(sRows, mr[0], mr[1]);
-  rows.push({ _kind: 'total', name: 'Итого ' + monthLabel(ym), bp: m1.plan, bf: m1.factpay, bc: mc1.fact, bd: m1.factpay - m1.planToDate, sp: m2.plan, sf: m2.factpay, sc: mc2.fact, sd: m2.factpay - m2.planToDate });
+  rows.push({ _kind: 'total', name: 'Итого ' + monthLabel(ym), bp: m1.planToDate, bpAll: m1.plan, bf: m1.factpay, bc: mc1.fact, bd: m1.factpay - m1.planToDate, sp: m2.planToDate, spAll: m2.plan, sf: m2.factpay, sc: mc2.fact, sd: m2.factpay - m2.planToDate });
   renderTableCards('tblDecades', 'tcDecades', cols, rows);
 }
 
@@ -931,9 +937,9 @@ function renderPayOne(g) {
   var diffP = tP.fact - tP.planDue, pctP = tP.planDue > 0 ? tP.fact / tP.planDue * 100 : null;
   var perName = selDec ? selDec + '-ю декаду, ' + monthLabel(ym) : monthLabel(ym);
   var isSup = g.role === 'supplier';
-  var h = kpi('План платежей за ' + perName, fmtCompact(tP.plan), '₴', 'к сегодняшнему дню ' + fmtCompact(tP.planDue) + ' ₴');
+  var h = kpi('План до сегодня за ' + perName, fmtCompact(tP.planDue), '₴', planSub(tP.plan, tP.planDue));
   h += kpi('Оплачено', fmtCompact(tP.fact), '₴', (pctP !== null ? fmtPct(pctP) + ' от плана до сегодня' : 'платежей ещё не было') + (g.refund ? ' · постфактум: факт = план' : ''), pctP !== null ? (pctP >= 100 ? 'up' : (pctP < 80 ? 'down' : 'warn')) : '');
-  h += kpi(diffP < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diffP)), '₴', 'факт − план к сегодняшнему дню' + (selDec ? ', ' + selDec + '-я декада' : ''), diffP < -1 ? 'down' : (diffP > 1 ? 'up' : ''));
+  h += kpi(diffP < 0 ? (isSup ? 'Недоплата' : 'Долг') : 'Переплата', fmtCompact(Math.abs(diffP)), '₴', (diffP < 0 ? 'план до сегодня − оплачено' : 'оплачено − план до сегодня') + (selDec ? ', ' + selDec + '-я декада' : ''), diffP < -1 ? 'down' : (diffP > 1 ? 'up' : ''));
   h += kpi(isSup ? 'Закупка' : 'Потребление', fmtCompact(tP.cons), '₴', fmtNum(tP.mwh, 0) + ' МВт·ч' + (selDec ? ' за декаду' : ' за месяц') + ' · по ' + dShort(today));
   h += kpi('Доходность', g.hasProfit && tP.profit !== null ? fmtCompact(tP.profit) : '—', g.hasProfit ? '₴' : '', g.hasProfit ? (selDec ? 'за декаду' : 'за месяц') + ' по дням поставки' : 'колонки нет на листе');
   h += kpi('Условия', termText(g.terms, false) || '—', '', termText({ disc: g.terms.disc, fix: g.terms.fix, blocks: g.terms.blocks }, true));
